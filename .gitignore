@@ -1,0 +1,26 @@
+# Secrets & local credentials
+config.json
+kaggle.json
+.env
+.env.*
+*secret*
+*token*
+*.key
+*.pem
+
+# Runtime data & logs
+CabinDash/@Resources/Data/*.tsv
+CabinDash/@Resources/Data/*.json
+CabinDash/@Resources/Data/*.log
+CabinDash/@Resources/Data/*.tmp
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,11 @@
+{
+  "github_username": "",
+  "github_token": "",
+  "kaggle_username": "",
+  "kaggle_key": "",
+  "refresh_github_sec": 180,
+  "refresh_kaggle_sec": 45,
+  "notify_kaggle": true,
+  "notify_colab": true,
+  "port": 47831
+}

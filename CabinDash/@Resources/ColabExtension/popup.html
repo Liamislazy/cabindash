@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>CabinDash Colab</title>
+  <style>
+    body {
+      width: 280px;
+      margin: 0;
+      padding: 12px;
+      background: #121A21;
+      color: #F1F5F9;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 12px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .brand {
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: #FA7E00;
+      font-size: 11px;
+    }
+    .status {
+      font-size: 11px;
+      color: #94A6B4;
+    }
+    .ok { color: #4ADE80; }
+    .err { color: #F87171; }
+    .list {
+      background: #1A252F;
+      border: 1px solid #2B3B4A;
+      border-radius: 8px;
+      padding: 8px;
+      margin-bottom: 10px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .item {
+      padding: 6px 4px;
+      border-bottom: 1px solid #243341;
+    }
+    .item:last-child { border-bottom: none; }
+    .title {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .meta {
+      color: #94A6B4;
+      font-size: 11px;
+      margin-top: 2px;
+    }
+    .empty {
+      color: #94A6B4;
+      text-align: center;
+      padding: 10px 4px;
+      font-size: 11px;
+    }
+    button {
+      width: 100%;
+      padding: 7px 10px;
+      background: #FA7E00;
+      color: #0F161C;
+      border: none;
+      border-radius: 6px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 11px;
+    }
+    button:hover { background: #FF9426; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span class="brand">CABINDASH COLAB</span>
+    <span id="conn" class="status">Checking…</span>
+  </div>
+  <div id="list" class="list">
+    <div class="empty">No Colab tabs detected yet.</div>
+  </div>
+  <button id="syncBtn">Ping CabinDash</button>
+  <script src="popup.js"></script>
+</body>
+</html>
