@@ -53,11 +53,11 @@ STATUS_PRIORITY = {
 }
 
 BADGE_MAP = {
-    "running": "● RUNNING",
-    "queued": "◷ QUEUED",
-    "finished": "✓ DONE",
-    "error": "✕ ERROR",
-    "idle": "○ IDLE",
+    "running": "RUNNING",
+    "queued": "QUEUED",
+    "finished": "DONE",
+    "error": "ERROR",
+    "idle": "IDLE",
 }
 
 EVENT_BADGES = {
@@ -93,10 +93,38 @@ def log(msg: str) -> None:
             pass
 
 
+_ASCII_MAP = str.maketrans(
+    {
+        "\u00b7": "|",
+        "\u2022": "|",
+        "\u2026": "...",
+        "\u2014": "-",
+        "\u2013": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2192": "->",
+        "\u25b2": "+",
+        "\u25bc": "-",
+        "\u25cf": "",
+        "\u25cb": "",
+        "\u25f7": "",
+        "\u2713": "",
+        "\u2715": "",
+    }
+)
+
+
+def to_rm_ascii(text: str) -> str:
+    return text.translate(_ASCII_MAP).encode("ascii", errors="ignore").decode("ascii")
+
+
 def sanitize(val: Any) -> str:
     if val is None:
         return ""
     s = str(val).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+    s = to_rm_ascii(s)
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -104,7 +132,7 @@ def truncate(text: str, limit: int) -> str:
     text = sanitize(text)
     if len(text) <= limit:
         return text
-    return text[: max(1, limit - 1)].rstrip() + "…"
+    return text[: max(1, limit - 3)].rstrip() + "..."
 
 
 def atomic_write_text(path: Path, content: str) -> None:
@@ -335,31 +363,31 @@ def fetch_github_data(username: str, token: str) -> dict[str, Any]:
             if commits:
                 msg = str(commits[-1].get("message", "")).splitlines()[0]
                 title = f"{repo_short}: {msg}"
-                subtitle = f"{len(commits)} commit{'s' if len(commits) != 1 else ''} · {ref}" if ref else f"{len(commits)} commit(s)"
+                subtitle = f"{len(commits)} commit{'s' if len(commits) != 1 else ''} | {ref}" if ref else f"{len(commits)} commit(s)"
             else:
                 size = payload.get("size") or payload.get("distinct_size") or 0
                 title = f"Pushed to {repo_short}"
-                subtitle = f"{ref or 'main'}" + (f" · {size} commit(s)" if size else "")
+                subtitle = f"{ref or 'main'}" + (f" | {size} commit(s)" if size else "")
             if payload.get("head"):
                 url = f"https://github.com/{repo_full}/commit/{payload['head']}"
         elif ev_type == "PullRequestEvent":
             pr = payload.get("pull_request") or {}
             action = str(payload.get("action", "updated"))
             title = pr.get("title") or f"PR #{payload.get('number', '')} in {repo_short}"
-            subtitle = f"{action} · {repo_short}"
+            subtitle = f"{action} | {repo_short}"
             if pr.get("html_url"):
                 url = pr["html_url"]
         elif ev_type == "IssuesEvent":
             issue = payload.get("issue") or {}
             action = str(payload.get("action", "updated"))
             title = issue.get("title") or f"Issue in {repo_short}"
-            subtitle = f"{action} · {repo_short}"
+            subtitle = f"{action} | {repo_short}"
             if issue.get("html_url"):
                 url = issue["html_url"]
         elif ev_type == "IssueCommentEvent":
             issue = payload.get("issue") or {}
             title = issue.get("title") or f"Comment on {repo_short}"
-            subtitle = f"commented · {repo_short}"
+            subtitle = f"commented | {repo_short}"
             if (payload.get("comment") or {}).get("html_url"):
                 url = payload["comment"]["html_url"]
         elif ev_type == "CreateEvent":
@@ -373,11 +401,11 @@ def fetch_github_data(username: str, token: str) -> dict[str, Any]:
         elif ev_type == "ForkEvent":
             forkee = (payload.get("forkee") or {}).get("full_name", repo_short)
             title = f"Forked {repo_short}"
-            subtitle = f"→ {forkee}"
+            subtitle = f"-> {forkee}"
         elif ev_type == "ReleaseEvent":
             rel_obj = payload.get("release") or {}
             title = rel_obj.get("name") or rel_obj.get("tag_name") or f"Release in {repo_short}"
-            subtitle = f"released · {repo_short}"
+            subtitle = f"released | {repo_short}"
             if rel_obj.get("html_url"):
                 url = rel_obj["html_url"]
 
@@ -529,7 +557,7 @@ def fetch_kaggle_data(username: str, key: str) -> dict[str, Any]:
     if not key:
         return {
             "configured": False,
-            "summary": "Not connected · Add key in Setup",
+            "summary": "Not connected | Add key in Setup",
             "items": [],
         }
     headers = build_kaggle_headers(username, key)
@@ -618,8 +646,8 @@ def fetch_kaggle_data(username: str, key: str) -> dict[str, Any]:
             if rel:
                 sub_parts.append(rel)
             if k.get("totalVotes"):
-                sub_parts.append(f"▲{k['totalVotes']}")
-        subtitle = " · ".join(sub_parts) if sub_parts else (ref or "Kaggle kernel")
+                sub_parts.append(f"+{k['totalVotes']}v")
+        subtitle = " | ".join(sub_parts) if sub_parts else (ref or "Kaggle kernel")
 
         items.append(
             {
@@ -628,7 +656,7 @@ def fetch_kaggle_data(username: str, key: str) -> dict[str, Any]:
                 "status": status,
                 "title": truncate(title, 29),
                 "subtitle": truncate(subtitle, 36),
-                "badge_text": BADGE_MAP.get(status, "○ IDLE"),
+                "badge_text": BADGE_MAP.get(status, "IDLE"),
                 "url": url,
                 "sort_ts": sort_ts,
                 "raw_title": title,
@@ -638,7 +666,7 @@ def fetch_kaggle_data(username: str, key: str) -> dict[str, Any]:
     nb_count = len(kernels)
     summary = f"{nb_count} notebook{'s' if nb_count != 1 else ''}"
     if ds_count:
-        summary += f" · {ds_count} dataset{'s' if ds_count != 1 else ''}"
+        summary += f" | {ds_count} dataset{'s' if ds_count != 1 else ''}"
     return {
         "configured": True,
         "summary": summary,
@@ -699,13 +727,13 @@ def update_rank_history(competitions: list[dict[str, Any]]) -> list[dict[str, An
             entry["updated_at"] = now_ts
 
         if delta > 0:
-            comp["delta_str"] = f"▲ +{delta}"
+            comp["delta_str"] = f"+{delta}"
             comp["delta_dir"] = "up"
         elif delta < 0:
-            comp["delta_str"] = f"▼ {delta}"
+            comp["delta_str"] = f"{delta}"
             comp["delta_dir"] = "down"
         else:
-            comp["delta_str"] = "—"
+            comp["delta_str"] = "--"
             comp["delta_dir"] = "flat"
 
     if changed or not KAGGLE_RANK_HISTORY.exists():
@@ -882,9 +910,9 @@ def fetch_kaggle_profile_and_ranks(username: str) -> dict[str, Any]:
                 "team_count": tc_int,
                 "pct": pct,
                 "is_active": is_active,
-                "subtitle": truncate(" · ".join(sub_parts), 36),
+                "subtitle": truncate(" | ".join(sub_parts), 36),
                 "url": full_url,
-                "delta_str": "—",
+                "delta_str": "--",
                 "delta_dir": "flat",
             }
             if is_active:
@@ -918,7 +946,7 @@ def fetch_kaggle_profile_and_ranks(username: str) -> dict[str, Any]:
         "streak": streak,
         "best_rank_pct": best_rank_pct,
         "best_rank_num": best_rank_num,
-        "summary": f"{nb_lbl} · {ds_lbl}",
+        "summary": f"{nb_lbl} | {ds_lbl}",
         "status": "ok",
         "heatmap": heatmap_126,
         "competitions": comps_parsed,
@@ -967,7 +995,7 @@ class CabinDashState:
 
         self.kg_last_fetch = 0.0
         self.kg_configured = False
-        self.kg_summary = "Not connected · Add key in Setup"
+        self.kg_summary = "Not connected | Add key in Setup"
         self.kg_items: list[dict[str, Any]] = []
         self.kg_prev_statuses: dict[str, str] = {}
         self.kg_boot_done = False
@@ -1180,8 +1208,8 @@ class CabinDashState:
                     "platform": "COLAB",
                     "status": status,
                     "title": truncate(raw_title, 29),
-                    "subtitle": truncate(" · ".join(sub_parts) or "Colab notebook", 36),
-                    "badge_text": BADGE_MAP.get(status, "○ IDLE"),
+                    "subtitle": truncate(" | ".join(sub_parts) or "Colab notebook", 36),
+                    "badge_text": BADGE_MAP.get(status, "IDLE"),
                     "url": url,
                     "sort_ts": sort_ts,
                     "last_seen": now,

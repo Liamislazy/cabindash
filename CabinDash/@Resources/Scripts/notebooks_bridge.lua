@@ -68,7 +68,7 @@ end
 function Update()
   local f = io.open(tsvPath, "r")
   if not f then
-    return "Waiting for service…"
+    return "Waiting for service..."
   end
   local content = f:read("*a")
   f:close()
@@ -120,7 +120,7 @@ function Update()
   local colAccent = SKIN:GetVariable("AccentR", "250") .. "," .. SKIN:GetVariable("AccentG", "126") .. "," .. SKIN:GetVariable("AccentB", "0") .. ",255"
 
   if runningCount > 0 then
-    SKIN:Bang("!SetOption", "MeterRunBadge", "Text", "● " .. runningCount .. " LIVE")
+    SKIN:Bang("!SetOption", "MeterRunBadge", "Text", "LIVE (" .. runningCount .. ")")
     SKIN:Bang("!SetOption", "MeterRunBadge", "FontColor", colRunning)
   else
     SKIN:Bang("!SetOption", "MeterRunBadge", "Text", "IDLE")
@@ -152,6 +152,9 @@ function Update()
         stColor = colErr
       end
 
+      local dotY = (76 + (i - 1) * 38 + 13) * scale
+      local dotDef = string.format("Ellipse %.2f,%.2f,%.2f | Fill Color %s | StrokeWidth 0", 21 * scale, dotY, 3 * scale, stColor)
+      SKIN:Bang("!SetOption", "MeterNbDot" .. i, "Shape", dotDef)
       SKIN:Bang("!SetOption", "MeterNbTag" .. i, "Text", tag)
       SKIN:Bang("!SetOption", "MeterNbTag" .. i, "FontColor", tagColor)
       SKIN:Bang("!SetOption", "MeterNbTitle" .. i, "Text", it.title)
@@ -167,7 +170,7 @@ function Update()
 
   if visible == 0 then
     local emptyTitle = "No notebooks tracked yet"
-    local emptySub = "Click ⚙ above to link Kaggle & Colab extension"
+    local emptySub = "Click the gear icon above to link Kaggle & Colab"
     if currentFilter == "KAGGLE" and not kgConfigured then
       emptyTitle = "Connect Kaggle in Setup"
       emptySub = "Import kaggle.json or paste API key"
@@ -192,7 +195,7 @@ function Update()
   end
 
   local kgLine = kgConfigured and ("Kaggle: " .. kgSummary) or "Kaggle: Not connected"
-  local coLine = coConnected and ("Colab: Ready · " .. coTabs .. " tab" .. (coTabs == 1 and "" or "s")) or "Colab: Extension offline"
+  local coLine = coConnected and ("Colab: Ready | " .. coTabs .. " tab" .. (coTabs == 1 and "" or "s")) or "Colab: Extension offline"
   SKIN:Bang("!SetOption", "MeterFooterKg", "Text", kgLine)
   SKIN:Bang("!SetOption", "MeterFooterCo", "Text", coLine)
   SKIN:Bang("!SetOption", "MeterFooterCo", "FontColor", coConnected and colDone or SKIN:GetVariable("TextMuted", "148,166,180,175"))

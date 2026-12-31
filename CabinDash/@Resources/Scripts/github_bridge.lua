@@ -39,7 +39,7 @@ end
 function Update()
   local f = io.open(tsvPath, "r")
   if not f then
-    return "Waiting for service…"
+    return "Waiting for service..."
   end
   local content = f:read("*a")
   f:close()
@@ -83,7 +83,7 @@ function Update()
   local updated = data["updated"] or "--:--"
   local status = data["status"] or "ok"
 
-  SKIN:Bang("!SetOption", "MeterUserMeta", "Text", "@" .. user .. " · " .. repos .. " repos")
+  SKIN:Bang("!SetOption", "MeterUserMeta", "Text", "@" .. user .. " | " .. repos .. " repos")
   SKIN:Bang("!SetOption", "MeterUserMeta", "LeftMouseUpAction", formatAction("https://github.com/" .. user))
   SKIN:Bang("!SetOption", "MeterKpiYearVal", "Text", totalYear)
   SKIN:Bang("!SetOption", "MeterKpiStreakVal", "Text", streak .. "d")
@@ -133,7 +133,7 @@ function Update()
     SKIN:Bang("!HideMeter", "MeterActEmpty")
   end
 
-  SKIN:Bang("!SetOption", "MeterFooterLeft", "Text", (status == "ok") and "github.com · live" or ("Status: " .. status))
+  SKIN:Bang("!SetOption", "MeterFooterLeft", "Text", (status == "ok") and "github.com | live" or ("Status: " .. status))
   SKIN:Bang("!SetOption", "MeterFooterRight", "Text", "Synced " .. updated)
 
   SKIN:Bang("!UpdateMeter", "*")

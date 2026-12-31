@@ -39,7 +39,7 @@ end
 function Update()
   local f = io.open(tsvPath, "r")
   if not f then
-    return "Waiting for service…"
+    return "Waiting for service..."
   end
   local content = f:read("*a")
   f:close()
@@ -88,9 +88,9 @@ function Update()
 
   local metaParts = "@" .. user
   if tier ~= "" then
-    metaParts = metaParts .. " · " .. tier
+    metaParts = metaParts .. " | " .. tier
   end
-  metaParts = metaParts .. " · " .. activeComps .. " active"
+  metaParts = metaParts .. " | " .. activeComps .. " active"
 
   SKIN:Bang("!SetOption", "MeterUserMeta", "Text", metaParts)
   SKIN:Bang("!SetOption", "MeterUserMeta", "LeftMouseUpAction", formatAction("https://www.kaggle.com/" .. user))
@@ -153,7 +153,7 @@ function Update()
     SKIN:Bang("!HideMeter", "MeterCompEmpty")
   end
 
-  local footLeft = (status == "ok") and ("kaggle.com" .. (summary ~= "" and (" · " .. summary) or "")) or ("Status: " .. status)
+  local footLeft = (status == "ok") and ("kaggle.com" .. (summary ~= "" and (" | " .. summary) or "")) or ("Status: " .. status)
   SKIN:Bang("!SetOption", "MeterFooterLeft", "Text", footLeft)
   SKIN:Bang("!SetOption", "MeterFooterRight", "Text", "Synced " .. updated)
 
