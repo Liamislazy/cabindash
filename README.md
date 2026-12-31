@@ -69,6 +69,7 @@ Includes SIL Open Font License variable TTF fonts from Google Fonts:
 
 ## Controls
 
+- **`Ctrl+Alt+H`** global shortcut to fade-hide / show all stats (configurable in Setup)
 - **Drag** any widget to reposition
 - **Scroll** on any widget to resize
 - **`✦`** header button to toggle the Theme Customizer (`×` to hide it)

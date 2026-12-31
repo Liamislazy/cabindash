@@ -51,6 +51,7 @@ def load_config() -> dict:
         "refresh_kaggle_sec": 45,
         "notify_kaggle": True,
         "notify_colab": True,
+        "toggle_hotkey": "Ctrl+Alt+H",
         "port": 47831,
     }
     if CONFIG_PATH.exists():
@@ -106,6 +107,7 @@ class SetupApp(tk.Tk):
         self.notify_kg = tk.BooleanVar(value=bool(self.cfg.get("notify_kaggle", True)))
         self.notify_co = tk.BooleanVar(value=bool(self.cfg.get("notify_colab", True)))
         self.autostart = tk.BooleanVar(value=STARTUP_VBS.exists())
+        self.toggle_hotkey = tk.StringVar(value=str(self.cfg.get("toggle_hotkey", "Ctrl+Alt+H") or "Ctrl+Alt+H"))
 
         self._build_ui()
         self._poll_health()
@@ -308,6 +310,26 @@ class SetupApp(tk.Tk):
         self.kg_int.config(width=6)
         self.kg_int.pack(side="left", padx=6, ipady=2)
 
+        hk_row = tk.Frame(prefs, bg=CARD)
+        hk_row.pack(fill="x", pady=(6, 0))
+        tk.Label(hk_row, text="Hide/Show Shortcut:", bg=CARD, fg=MUTED, font=("Segoe UI", 9)).pack(side="left")
+        hk_choices = ["Ctrl+Alt+H", "Ctrl+Alt+D", "Ctrl+Shift+H", "Alt+Shift+H", "Ctrl+Alt+S", "Disabled"]
+        if self.toggle_hotkey.get() not in hk_choices:
+            hk_choices.insert(0, self.toggle_hotkey.get())
+        hk_menu = tk.OptionMenu(hk_row, self.toggle_hotkey, *hk_choices)
+        hk_menu.config(
+            bg=INPUT_BG,
+            fg=FG,
+            activebackground="#243341",
+            activeforeground=FG,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            bd=0,
+            font=("Segoe UI", 9),
+        )
+        hk_menu["menu"].config(bg=INPUT_BG, fg=FG, activebackground=ACCENT, activeforeground="#0F161C")
+        hk_menu.pack(side="left", padx=10)
+
         # Footer
         foot = tk.Frame(self, bg=BG)
         foot.pack(fill="x", padx=18, pady=(12, 16))
@@ -456,6 +478,7 @@ class SetupApp(tk.Tk):
             "refresh_kaggle_sec": kg_sec,
             "notify_kaggle": bool(self.notify_kg.get()),
             "notify_colab": bool(self.notify_co.get()),
+            "toggle_hotkey": self.toggle_hotkey.get().strip() or "Disabled",
             "port": self.port,
         }
         CONFIG_PATH.write_text(json.dumps(new_cfg, indent=2) + "\n", encoding="utf-8")

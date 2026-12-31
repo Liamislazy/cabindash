@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import base64
+import ctypes
+import ctypes.wintypes
 import datetime as dt
 import html as html_lib
 import http.cookiejar
@@ -41,6 +43,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "refresh_kaggle_sec": 45,
     "notify_kaggle": True,
     "notify_colab": True,
+    "toggle_hotkey": "Ctrl+Alt+H",
     "port": 47831,
 }
 
@@ -952,7 +955,7 @@ def fetch_kaggle_profile_and_ranks(username: str) -> dict[str, Any]:
             if medal != "none":
                 sub_parts.append(medal.upper())
             if tc_int > 0:
-                sub_parts.append(f"of {tc_int:,}")
+                sub_parts.append(f"{tc_int:,}" if medal != "none" else f"of {tc_int:,}")
             if pct is not None:
                 sub_parts.append(f"Top {pct:.1f}%")
             sub_parts.append(dl_label)
@@ -965,7 +968,7 @@ def fetch_kaggle_profile_and_ranks(username: str) -> dict[str, Any]:
                 "team_count": tc_int,
                 "pct": pct,
                 "is_active": is_active,
-                "subtitle": truncate(" | ".join(sub_parts), 38),
+                "subtitle": truncate(" | ".join(sub_parts), 42),
                 "url": full_url,
                 "delta_str": "--",
                 "delta_dir": "flat",
@@ -1039,6 +1042,163 @@ def update_mond_accent() -> dict[str, Any]:
     return {"ok": True, "color": f"{r},{g},{b}"}
 
 
+def get_rainmeter_exe() -> str:
+    default_exe = r"C:\Program Files\Rainmeter\Rainmeter.exe"
+    if THEME_PATH.exists():
+        try:
+            txt = THEME_PATH.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"(?m)^RainmeterExe=(.+)$", txt)
+            if m:
+                candidate = m.group(1).strip()
+                if Path(candidate).exists():
+                    return candidate
+        except Exception:
+            pass
+    return default_exe
+
+
+def toggle_rainmeter_visibility() -> bool:
+    rm_exe = get_rainmeter_exe()
+    if not Path(rm_exe).exists():
+        log(f"Toggle visibility failed: Rainmeter not found at {rm_exe}")
+        return False
+    try:
+        subprocess.Popen(
+            [rm_exe, "!ToggleFadeGroup", "CabinDash"],
+            creationflags=CREATE_NO_WINDOW,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        log("Toggled CabinDash visibility (!ToggleFadeGroup CabinDash)")
+        return True
+    except Exception as exc:
+        log(f"Toggle visibility error: {exc}")
+        return False
+
+
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+WM_HOTKEY = 0x0312
+WM_USER_RELOAD = 0x0401
+WM_QUIT = 0x0012
+HOTKEY_ID = 1
+
+
+def parse_hotkey(spec: str) -> tuple[int, int] | None:
+    s = sanitize(spec)
+    if not s or s.lower() in ("none", "disabled", "off"):
+        return None
+    parts = [p.strip() for p in s.split("+") if p.strip()]
+    if not parts:
+        return None
+    mods = 0
+    key_tok = parts[-1].upper()
+    for p in parts[:-1]:
+        pu = p.upper()
+        if pu in ("CTRL", "CONTROL"):
+            mods |= MOD_CONTROL
+        elif pu == "ALT":
+            mods |= MOD_ALT
+        elif pu == "SHIFT":
+            mods |= MOD_SHIFT
+        elif pu in ("WIN", "SUPER", "META"):
+            mods |= MOD_WIN
+        else:
+            return None
+    if mods == 0:
+        return None
+
+    vk: int | None = None
+    if len(key_tok) == 1 and (("A" <= key_tok <= "Z") or ("0" <= key_tok <= "9")):
+        vk = ord(key_tok)
+    elif key_tok.startswith("F") and key_tok[1:].isdigit():
+        fn = int(key_tok[1:])
+        if 1 <= fn <= 12:
+            vk = 0x70 + (fn - 1)
+    elif key_tok == "SPACE":
+        vk = 0x20
+    elif key_tok == "TAB":
+        vk = 0x09
+    elif key_tok in ("`", "BACKTICK", "TILDE", "GRAVE"):
+        vk = 0xC0
+
+    if vk is None:
+        return None
+    return (mods | MOD_NOREPEAT, vk)
+
+
+class HotkeyListener:
+    def __init__(self) -> None:
+        self.thread_id = 0
+        self.hotkey_str = ""
+        self.hotkey_active = False
+        self.ready = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if os.name != "nt":
+            return
+        if self.thread and self.thread.is_alive():
+            return
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        self.ready.wait(timeout=2.0)
+
+    def trigger_reload(self) -> None:
+        if os.name == "nt" and self.thread_id:
+            try:
+                ctypes.windll.user32.PostThreadMessageW(self.thread_id, WM_USER_RELOAD, 0, 0)
+            except Exception as exc:
+                log(f"Hotkey reload post error: {exc}")
+
+    def _apply_current(self) -> None:
+        user32 = ctypes.windll.user32
+        user32.UnregisterHotKey(None, HOTKEY_ID)
+        cfg = load_config()
+        spec = sanitize(cfg.get("toggle_hotkey", "Ctrl+Alt+H"))
+        self.hotkey_str = spec or "Disabled"
+        self.hotkey_active = False
+
+        parsed = parse_hotkey(spec)
+        if not parsed:
+            log(f"Global hotkey disabled (spec={self.hotkey_str!r})")
+            return
+        mods, vk = parsed
+        ok = bool(user32.RegisterHotKey(None, HOTKEY_ID, mods, vk))
+        self.hotkey_active = ok
+        if ok:
+            log(f"Registered global hotkey: {self.hotkey_str}")
+        else:
+            log(f"Failed to register global hotkey: {self.hotkey_str} (winerr={ctypes.GetLastError()})")
+
+    def _run(self) -> None:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        self.thread_id = int(kernel32.GetCurrentThreadId())
+        # Ensure thread message queue exists before RegisterHotKey / PostThreadMessageW
+        msg = ctypes.wintypes.MSG()
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        self._apply_current()
+        self.ready.set()
+
+        while True:
+            ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+            if ret <= 0 or msg.message == WM_QUIT:
+                break
+            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                toggle_rainmeter_visibility()
+            elif msg.message == WM_USER_RELOAD:
+                self._apply_current()
+
+        user32.UnregisterHotKey(None, HOTKEY_ID)
+
+
+HOTKEY = HotkeyListener()
+
+
 class CabinDashState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -1076,6 +1236,7 @@ class CabinDashState:
             self.cfg = load_config()
             self.force_gh = True
             self.force_kg = True
+        HOTKEY.trigger_reload()
         self.wake_event.set()
 
     def request_refresh(self) -> None:
@@ -1426,6 +1587,8 @@ class CabinDashState:
                 "colab_connected": bool(self.colab_last_ping > 0 and (now - self.colab_last_ping) <= 35),
                 "colab_tabs": len(self.colab_live),
                 "colab_last_ping": int(self.colab_last_ping),
+                "hotkey": HOTKEY.hotkey_str,
+                "hotkey_active": HOTKEY.hotkey_active,
                 "gh_version": self.gh_version,
                 "nb_version": self.nb_version,
             }
@@ -1585,6 +1748,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/reload":
             STATE.reload_config()
             self._send_json(200, {"ok": True})
+        elif path == "/api/toggle-visibility":
+            ok = toggle_rainmeter_visibility()
+            self._send_json(200, {"ok": ok})
         elif path == "/api/sync-mond":
             try:
                 res = update_mond_accent()
@@ -1643,6 +1809,7 @@ def main() -> int:
         return 0
 
     log(f"CabinDash service starting on 127.0.0.1:{port} (pid={os.getpid()})")
+    HOTKEY.start()
     poller = threading.Thread(target=STATE.run_poller, daemon=True)
     poller.start()
     try:

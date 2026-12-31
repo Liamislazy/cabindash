@@ -7,5 +7,6 @@
   "refresh_kaggle_sec": 45,
   "notify_kaggle": true,
   "notify_colab": true,
+  "toggle_hotkey": "Ctrl+Alt+H",
   "port": 47831
 }
