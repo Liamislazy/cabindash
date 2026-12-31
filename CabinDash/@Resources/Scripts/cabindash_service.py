@@ -741,6 +741,55 @@ def update_rank_history(competitions: list[dict[str, Any]]) -> list[dict[str, An
     return competitions
 
 
+MEDAL_SEGMENTS = {
+    "HOST_SEGMENT_FEATURED",
+    "HOST_SEGMENT_RESEARCH",
+    "HOST_SEGMENT_RECRUITMENT",
+    "HOST_SEGMENT_MASTERS",
+}
+
+
+def compute_kaggle_medal(
+    rank: int,
+    team_count: int,
+    host_segment: str,
+    official_medal: str,
+    is_active: bool,
+) -> str:
+    om = str(official_medal or "").upper()
+    for m in ("GOLD", "SILVER", "BRONZE"):
+        if m in om:
+            return m.lower()
+    if not is_active or host_segment not in MEDAL_SEGMENTS or rank <= 0 or team_count <= 0:
+        return "none"
+
+    tc = team_count
+    if tc < 100:
+        gold = int(tc * 0.10)
+        silver = int(tc * 0.20)
+        bronze = int(tc * 0.40)
+    elif tc < 250:
+        gold = 10
+        silver = int(tc * 0.20)
+        bronze = int(tc * 0.40)
+    elif tc < 1000:
+        gold = 10 + int(tc * 0.002)
+        silver = 50
+        bronze = 100
+    else:
+        gold = 10 + int(tc * 0.002)
+        silver = int(tc * 0.05)
+        bronze = int(tc * 0.10)
+
+    if gold > 0 and rank <= gold:
+        return "gold"
+    if silver > 0 and rank <= silver:
+        return "silver"
+    if bronze > 0 and rank <= bronze:
+        return "bronze"
+    return "none"
+
+
 def _map_kaggle_level(count: int) -> int:
     if count <= 0:
         return 0
@@ -894,8 +943,14 @@ def fetch_kaggle_profile_and_ranks(username: str) -> dict[str, Any]:
                 except Exception:
                     pass
 
+            host_segment = sanitize(cd.get("hostSegment") or "")
+            official_medal = sanitize(doc.get("medal") or "")
+            medal = compute_kaggle_medal(rank_int, tc_int, host_segment, official_medal, is_active)
+
             pct = (rank_int / tc_int * 100.0) if tc_int > 0 else None
             sub_parts = []
+            if medal != "none":
+                sub_parts.append(medal.upper())
             if tc_int > 0:
                 sub_parts.append(f"of {tc_int:,}")
             if pct is not None:
@@ -910,10 +965,11 @@ def fetch_kaggle_profile_and_ranks(username: str) -> dict[str, Any]:
                 "team_count": tc_int,
                 "pct": pct,
                 "is_active": is_active,
-                "subtitle": truncate(" | ".join(sub_parts), 36),
+                "subtitle": truncate(" | ".join(sub_parts), 38),
                 "url": full_url,
                 "delta_str": "--",
                 "delta_dir": "flat",
+                "medal": medal,
             }
             if is_active:
                 active_list.append(item)
@@ -1100,10 +1156,10 @@ class CabinDashState:
                 lines.append(
                     f"comp_{i + 1}\t{sanitize(c.get('rank_str'))}\t{sanitize(c.get('title'))}\t"
                     f"{sanitize(c.get('subtitle'))}\t{sanitize(c.get('delta_str'))}\t"
-                    f"{sanitize(c.get('delta_dir'))}\t{sanitize(c.get('url'))}"
+                    f"{sanitize(c.get('delta_dir'))}\t{sanitize(c.get('url'))}\t{sanitize(c.get('medal') or 'none')}"
                 )
             else:
-                lines.append(f"comp_{i + 1}\t\t\t\t\t\t")
+                lines.append(f"comp_{i + 1}\t\t\t\t\t\t\tnone")
 
         atomic_write_text(KAGGLE_TSV, "\n".join(lines) + "\n")
 

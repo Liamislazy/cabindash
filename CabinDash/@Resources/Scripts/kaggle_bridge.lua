@@ -60,7 +60,8 @@ function Update()
         subtitle = cols[4] or "",
         delta = cols[5] or "",
         dir = cols[6] or "flat",
-        url = cols[7] or ""
+        url = cols[7] or "",
+        medal = cols[8] or "none"
       }
     else
       data[key] = cols[2] or ""
@@ -121,11 +122,18 @@ function Update()
   local colUp = SKIN:GetVariable("StatusDone", "74,222,128,255")
   local colDown = SKIN:GetVariable("StatusError", "248,113,113,255")
   local colFlat = SKIN:GetVariable("TextMuted", "148,166,180,175")
+  local colAccent = SKIN:GetVariable("AccentR", "250") .. "," .. SKIN:GetVariable("AccentG", "126") .. "," .. SKIN:GetVariable("AccentB", "0") .. ",255"
+
+  local medalStyles = {
+    gold   = { fill = "250,204,21,255",  stroke = "254,240,138,255", text = "250,204,21,255"  },
+    silver = { fill = "203,213,225,255", stroke = "248,250,252,255", text = "226,232,240,255" },
+    bronze = { fill = "217,138,76,255",  stroke = "245,189,140,255", text = "232,158,98,255"  }
+  }
 
   -- Update 4 competition ranking rows
   local hasAny = false
   for i = 1, 4 do
-    local c = comps[i] or { rank = "", title = "", subtitle = "", delta = "", dir = "flat", url = "" }
+    local c = comps[i] or { rank = "", title = "", subtitle = "", delta = "", dir = "flat", url = "", medal = "none" }
     if trim(c.title) ~= "" then
       hasAny = true
       local dCol = colFlat
@@ -134,15 +142,31 @@ function Update()
       elseif c.dir == "down" then
         dCol = colDown
       end
+      local ms = medalStyles[c.medal]
       SKIN:Bang("!SetOption", "MeterCompRank" .. i, "Text", c.rank)
+      SKIN:Bang("!SetOption", "MeterCompRank" .. i, "FontColor", ms and ms.text or colAccent)
       SKIN:Bang("!SetOption", "MeterCompTitle" .. i, "Text", c.title)
       SKIN:Bang("!SetOption", "MeterCompSub" .. i, "Text", c.subtitle)
       SKIN:Bang("!SetOption", "MeterCompDelta" .. i, "Text", c.delta)
       SKIN:Bang("!SetOption", "MeterCompDelta" .. i, "FontColor", dCol)
       SKIN:Bang("!SetOption", "MeterCompHit" .. i, "LeftMouseUpAction", formatAction(c.url))
       SKIN:Bang("!ShowMeterGroup", "CompRow" .. i)
+
+      if ms then
+        local my = (246 + (i - 1) * 30 + 14) * scale
+        local s1 = string.format("Ellipse %.2f,%.2f,%.2f | Fill Color %s | StrokeWidth %.2f | Stroke Color %s",
+          23 * scale, my, 5.2 * scale, ms.fill, math.max(0.8, 1.0 * scale), ms.stroke)
+        local s2 = string.format("Ellipse %.2f,%.2f,%.2f | Fill Color 0,0,0,0 | StrokeWidth %.2f | Stroke Color %s",
+          23 * scale, my, 2.2 * scale, math.max(0.6, 0.8 * scale), ms.stroke)
+        SKIN:Bang("!SetOption", "MeterCompMedal" .. i, "Shape", s1)
+        SKIN:Bang("!SetOption", "MeterCompMedal" .. i, "Shape2", s2)
+        SKIN:Bang("!ShowMeter", "MeterCompMedal" .. i)
+      else
+        SKIN:Bang("!HideMeter", "MeterCompMedal" .. i)
+      end
     else
       SKIN:Bang("!HideMeterGroup", "CompRow" .. i)
+      SKIN:Bang("!HideMeter", "MeterCompMedal" .. i)
     end
   end
 
