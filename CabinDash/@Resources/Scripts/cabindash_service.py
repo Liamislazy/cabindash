@@ -12,10 +12,12 @@ import http.cookiejar
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -138,11 +140,32 @@ def truncate(text: str, limit: int) -> str:
     return text[: max(1, limit - 3)].rstrip() + "..."
 
 
+file_write_lock = threading.Lock()
+
+
 def atomic_write_text(path: Path, content: str) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(content, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    with file_write_lock:
+        tmp = path.with_name(f"{path.name}.{threading.get_ident()}.{time.time_ns()}.tmp")
+        try:
+            tmp.write_text(content, encoding="utf-8", newline="\n")
+            last_exc: OSError | None = None
+            for attempt in range(8):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except (PermissionError, OSError) as exc:
+                    last_exc = exc
+                    if attempt < 7:
+                        time.sleep(0.04)
+            if last_exc is not None:
+                raise last_exc
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
 
 
 def relative_time(iso_or_ts: str | float | None) -> str:
@@ -1230,12 +1253,23 @@ class CabinDashState:
         self.wake_event = threading.Event()
         self.force_gh = True
         self.force_kg = True
+        self.poller_last_beat = 0.0
+        self.poller_thread: threading.Thread | None = None
+
+    def ensure_poller_running(self) -> None:
+        with self.lock:
+            if self.poller_thread is not None and self.poller_thread.is_alive():
+                return
+            t = threading.Thread(target=self.run_poller, daemon=True)
+            self.poller_thread = t
+            t.start()
 
     def reload_config(self) -> None:
         with self.lock:
             self.cfg = load_config()
             self.force_gh = True
             self.force_kg = True
+        self.ensure_poller_running()
         HOTKEY.trigger_reload()
         self.wake_event.set()
 
@@ -1243,6 +1277,7 @@ class CabinDashState:
         with self.lock:
             self.force_gh = True
             self.force_kg = True
+        self.ensure_poller_running()
         self.wake_event.set()
 
     def write_github_tsv(self, data: dict[str, Any]) -> None:
@@ -1589,94 +1624,118 @@ class CabinDashState:
                 "colab_last_ping": int(self.colab_last_ping),
                 "hotkey": HOTKEY.hotkey_str,
                 "hotkey_active": HOTKEY.hotkey_active,
+                "poller_alive": bool(self.poller_thread is not None and self.poller_thread.is_alive()),
+                "poller_heartbeat_age_sec": round(now - self.poller_last_beat, 1) if self.poller_last_beat > 0 else -1,
                 "gh_version": self.gh_version,
                 "nb_version": self.nb_version,
             }
 
     def run_poller(self) -> None:
         log("Poller thread started")
-        # Initial clean notebooks TSV immediately
-        self.write_notebooks_tsv()
+        try:
+            self.write_notebooks_tsv()
+        except Exception as exc:
+            log(f"Initial notebooks TSV write error: {exc}")
         last_nb_heartbeat = 0.0
         gh_retry_at = 0.0
         kg_retry_at = 0.0
 
         while True:
-            now = time.time()
-            with self.lock:
-                cfg = dict(self.cfg)
-                gh_interval = max(30, int(cfg.get("refresh_github_sec", 180)))
-                kg_interval = max(20, int(cfg.get("refresh_kaggle_sec", 45)))
-                do_gh = self.force_gh or (now >= gh_retry_at and (now - self.gh_last_fetch >= gh_interval))
-                do_kg = self.force_kg or (now >= kg_retry_at and (now - self.kg_last_fetch >= kg_interval))
-                self.force_gh = False
-                self.force_kg = False
+            try:
+                now = time.time()
+                with self.lock:
+                    self.poller_last_beat = now
+                    if now < self.gh_last_fetch:
+                        self.gh_last_fetch = 0.0
+                    if now < self.kg_last_fetch:
+                        self.kg_last_fetch = 0.0
+                    cfg = dict(self.cfg)
+                    gh_interval = max(30, int(cfg.get("refresh_github_sec", 180)))
+                    kg_interval = max(20, int(cfg.get("refresh_kaggle_sec", 45)))
+                    do_gh = self.force_gh or (now >= gh_retry_at and (now - self.gh_last_fetch >= gh_interval))
+                    do_kg = self.force_kg or (now >= kg_retry_at and (now - self.kg_last_fetch >= kg_interval))
+                    self.force_gh = False
+                    self.force_kg = False
 
-            if do_gh:
-                try:
-                    gh = fetch_github_data(cfg.get("github_username", ""), cfg.get("github_token", ""))
-                    self.write_github_tsv(gh)
-                    gh_retry_at = 0.0
-                    log(
-                        f"GitHub synced: user={gh.get('user')} total={gh.get('total_year')} "
-                        f"streak={gh.get('streak')} acts={len(gh.get('activities', []))}"
-                    )
-                except Exception as exc:
-                    log(f"GitHub fetch error (retrying in 10s): {exc}")
-                    with self.lock:
-                        self.gh_ok = False
-                    gh_retry_at = time.time() + 10.0
-                    if not GITHUB_TSV.exists():
-                        self.write_github_tsv(
-                            {
-                                "ok": False,
-                                "user": cfg.get("github_username", ""),
-                                "status": truncate(str(exc), 40),
-                                "heatmap": [0] * 126,
-                                "activities": [],
-                            }
+                if do_gh:
+                    try:
+                        gh = fetch_github_data(cfg.get("github_username", ""), cfg.get("github_token", ""))
+                        self.write_github_tsv(gh)
+                        gh_retry_at = 0.0
+                        log(
+                            f"GitHub synced: user={gh.get('user')} total={gh.get('total_year')} "
+                            f"streak={gh.get('streak')} acts={len(gh.get('activities', []))}"
                         )
+                    except Exception as exc:
+                        log(f"GitHub fetch error (retrying in 10s): {exc}")
+                        with self.lock:
+                            self.gh_ok = False
+                        gh_retry_at = time.time() + 10.0
+                        if not GITHUB_TSV.exists():
+                            try:
+                                self.write_github_tsv(
+                                    {
+                                        "ok": False,
+                                        "user": cfg.get("github_username", ""),
+                                        "status": truncate(str(exc), 40),
+                                        "heatmap": [0] * 126,
+                                        "activities": [],
+                                    }
+                                )
+                            except Exception as wexc:
+                                log(f"GitHub error TSV write failed: {wexc}")
 
-            if do_kg:
-                kg_user, kg_key = resolve_kaggle_creds(cfg)
-                try:
-                    kg = fetch_kaggle_data(kg_user, kg_key)
-                    self.process_kaggle_result(kg)
-                    kg_retry_at = 0.0
-                    log(f"Kaggle synced: configured={kg.get('configured')} items={len(kg.get('items', []))}")
-                except Exception as exc:
-                    log(f"Kaggle fetch error (retrying in 10s): {exc}")
-                    kg_retry_at = time.time() + 10.0
+                if do_kg:
+                    kg_user, kg_key = resolve_kaggle_creds(cfg)
+                    try:
+                        kg = fetch_kaggle_data(kg_user, kg_key)
+                        self.process_kaggle_result(kg)
+                        kg_retry_at = 0.0
+                        log(f"Kaggle synced: configured={kg.get('configured')} items={len(kg.get('items', []))}")
+                    except Exception as exc:
+                        log(f"Kaggle fetch error (retrying in 10s): {exc}")
+                        kg_retry_at = time.time() + 10.0
+                        try:
+                            self.write_notebooks_tsv()
+                        except Exception as wexc:
+                            log(f"Notebooks TSV write failed: {wexc}")
+
+                    try:
+                        kp = fetch_kaggle_profile_and_ranks(kg_user)
+                        self.write_kaggle_tsv(kp)
+                        log(
+                            f"Kaggle profile synced: user={kp.get('user')} total={kp.get('total_year')} "
+                            f"streak={kp.get('streak')} comps={len(kp.get('competitions', []))}"
+                        )
+                    except Exception as exc:
+                        log(f"Kaggle profile error (retrying in 10s): {exc}")
+                        kg_retry_at = time.time() + 10.0
+                        if not KAGGLE_TSV.exists():
+                            try:
+                                self.write_kaggle_tsv(
+                                    {
+                                        "ok": False,
+                                        "user": kg_user,
+                                        "status": truncate(str(exc), 40),
+                                        "heatmap": [0] * 126,
+                                        "competitions": [],
+                                    }
+                                )
+                            except Exception as wexc:
+                                log(f"Kaggle error TSV write failed: {wexc}")
+
+                # Periodically refresh notebooks TSV to expire stale Colab connection indicator
+                if time.time() - last_nb_heartbeat >= 15:
                     self.write_notebooks_tsv()
+                    last_nb_heartbeat = time.time()
 
-                try:
-                    kp = fetch_kaggle_profile_and_ranks(kg_user)
-                    self.write_kaggle_tsv(kp)
-                    log(
-                        f"Kaggle profile synced: user={kp.get('user')} total={kp.get('total_year')} "
-                        f"streak={kp.get('streak')} comps={len(kp.get('competitions', []))}"
-                    )
-                except Exception as exc:
-                    log(f"Kaggle profile error (retrying in 10s): {exc}")
-                    kg_retry_at = time.time() + 10.0
-                    if not KAGGLE_TSV.exists():
-                        self.write_kaggle_tsv(
-                            {
-                                "ok": False,
-                                "user": kg_user,
-                                "status": truncate(str(exc), 40),
-                                "heatmap": [0] * 126,
-                                "competitions": [],
-                            }
-                        )
-
-            # Periodically refresh notebooks TSV to expire stale Colab connection indicator
-            if time.time() - last_nb_heartbeat >= 15:
-                self.write_notebooks_tsv()
-                last_nb_heartbeat = time.time()
-
-            self.wake_event.wait(timeout=5.0)
-            self.wake_event.clear()
+                with self.lock:
+                    self.poller_last_beat = time.time()
+                self.wake_event.wait(timeout=5.0)
+                self.wake_event.clear()
+            except Exception as exc:
+                log(f"Poller loop unexpected error: {exc}\n{traceback.format_exc()}")
+                time.sleep(5.0)
 
 
 STATE = CabinDashState()
@@ -1800,6 +1859,7 @@ class SingleInstanceServer(ThreadingHTTPServer):
 
 
 def main() -> int:
+    socket.setdefaulttimeout(15)
     cfg = load_config()
     port = int(cfg.get("port", 47831))
     try:
@@ -1810,8 +1870,7 @@ def main() -> int:
 
     log(f"CabinDash service starting on 127.0.0.1:{port} (pid={os.getpid()})")
     HOTKEY.start()
-    poller = threading.Thread(target=STATE.run_poller, daemon=True)
-    poller.start()
+    STATE.ensure_poller_running()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
